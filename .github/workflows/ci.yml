@@ -70,3 +70,51 @@ jobs:
             CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
               go build -trimpath -o "$RUNNER_TEMP/ghaset-$target_os-$target_arch" .
           done
+
+  install:
+    name: Install / ${{ matrix.os }}
+    if: github.event_name == 'push' && github.repository == '0maru/ghaset'
+    needs: test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: https://proxy.golang.org,direct
+      GOSUMDB: sum.golang.org
+      GOWORK: 'off'
+    steps:
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Verify public module installation
+        shell: bash
+        env:
+          GHASET_COMMIT: ${{ github.sha }}
+          GHASET_REF: ${{ github.ref }}
+        run: |
+          verify_install() (
+            install_version="$1"
+            install_dir="$(mktemp -d "$RUNNER_TEMP/ghaset-install-XXXXXX")"
+            mkdir -p "$install_dir/work" "$install_dir/bin"
+            export GOBIN="$install_dir/bin"
+            export GOMODCACHE="$install_dir/module-cache"
+            export GOCACHE="$install_dir/build-cache"
+            cd "$install_dir/work"
+
+            go install "github.com/0maru/ghaset@$install_version"
+            "$GOBIN/ghaset" --version
+            "$GOBIN/ghaset" --help
+            "$GOBIN/ghaset" --org example-org --parallel 2 --root "$install_dir/runners" --dry-run
+            test ! -e "$install_dir/runners"
+          )
+
+          verify_install "$GHASET_COMMIT"
+          if [[ "$GHASET_REF" == 'refs/heads/main' ]]; then
+            verify_install latest
+          fi

@@ -22,7 +22,15 @@ Install with Go 1.25 or later:
 go install github.com/0maru/ghaset@latest
 ```
 
-If your shell cannot find `ghaset`, add the Go installation directory to `PATH`. This is usually `$(go env GOPATH)/bin`, or the directory specified by `GOBIN`.
+If the Go module proxy cannot resolve a newly published or renamed repository, or reports a repository-fetch error, retry with direct Git access:
+
+```bash
+GOPROXY=direct go install github.com/0maru/ghaset@latest
+```
+
+This setting applies only to this command and preserves Go's normal checksum verification. Direct access requires Git and a connection to GitHub.
+
+After installation succeeds, if your shell cannot find `ghaset`, add the Go binary installation directory to `PATH`. This is usually `$(go env GOPATH)/bin`, or the directory specified by `GOBIN`.
 
 To build from source:
 
@@ -174,6 +182,8 @@ go build .
 ```
 
 CI runs tests, static checks, builds, and dry-run smoke tests on Linux and macOS, covering the minimum supported Go version and the stable release. It also cross-builds for Linux and macOS on amd64 and arm64.
+
+Pushes to the canonical repository also verify public `go install` with the published commit SHA on Linux and macOS. Pushes to `main` additionally verify `@latest`. Each installation uses a separate empty working directory, module cache, and binary directory, with the default Go module proxy and checksum database. These jobs do not check out the source tree.
 
 Tests simulate GitHub API and service operations. CI does not register real runners or install services.
 

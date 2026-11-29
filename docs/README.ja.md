@@ -22,7 +22,15 @@ Go 1.25 以上でインストールできます。
 go install github.com/0maru/ghaset@latest
 ```
 
-`ghaset` が見つからない場合は、Go のインストール先（通常は `$(go env GOPATH)/bin`、`GOBIN` 指定時はそのディレクトリ）を `PATH` に追加してください。
+公開直後・改名直後のリポジトリで、Go のモジュールプロキシ経由のバージョン解決やリポジトリ取得に失敗する場合は、一時的に Git で直接取得してください。
+
+```bash
+GOPROXY=direct go install github.com/0maru/ghaset@latest
+```
+
+この指定はこのコマンドだけに適用され、Go の通常の checksum 検証は維持されます。直接取得には Git と GitHub への接続が必要です。
+
+インストールが成功したあとで `ghaset` が見つからない場合は、Go のバイナリ配置先（通常は `$(go env GOPATH)/bin`、`GOBIN` 指定時はそのディレクトリ）を `PATH` に追加してください。
 
 ソースからビルドする場合：
 
@@ -174,6 +182,8 @@ go build .
 ```
 
 CI は Linux / macOS と最小対応 Go / 安定版 Go で、テスト・静的検査・ビルド・変更なしの動作確認を行います。Linux / macOS の amd64 / arm64 向けクロスビルドも確認します。
+
+本リポジトリへの push では、公開済みコミットの SHA を指定した `go install` も Linux / macOS で検証します。`main` への push では `@latest` も確認します。各インストールはそれぞれ空の作業ディレクトリ・モジュールキャッシュ・バイナリ配置先を使い、既定の Go モジュールプロキシと checksum データベースを利用します。このジョブではソースツリーをチェックアウトしません。
 
 テストは GitHub API とサービス操作を模擬して実行します。CI から実際の runner 登録やサービスインストールは行いません。
 
