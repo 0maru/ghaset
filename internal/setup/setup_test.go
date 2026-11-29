@@ -419,3 +419,74 @@ func TestOptionsRejectInvalidTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestNewDefaultRootUsesGhaset(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := prepareOptions(Options{Org: "example-org", Parallel: 1}, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoot, err := canonicalPath(filepath.Join(home, "ghaset-runners"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Root != wantRoot {
+		t.Fatalf("default root = %q; want %q", cfg.Root, wantRoot)
+	}
+	if _, err := os.Stat(cfg.Root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preparing options changed the filesystem: %v", err)
+	}
+}
+
+func TestRenamedDefaultRequiresExplicitRootForLegacyPools(t *testing.T) {
+	for _, scope := range []string{"org", "repo"} {
+		for _, both := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/both-%t", scope, both), func(t *testing.T) {
+				machine := newFakeMachine(t, "linux")
+				opts := machine.options(2)
+				if scope == "repo" {
+					opts.Org, opts.Repo = "", "example-org/app"
+				}
+				opts.Root = filepath.Join(machine.e.home, "ghset-runners")
+				if err := machine.e.run(context.Background(), opts); err != nil {
+					t.Fatal(err)
+				}
+				newRoot := filepath.Join(machine.e.home, "ghaset-runners")
+				if both {
+					current := opts
+					current.Root = newRoot
+					if err := machine.e.run(context.Background(), current); err != nil {
+						t.Fatal(err)
+					}
+				}
+				calls, registrations, downloads := len(machine.calls), machine.count("./config.sh"), machine.downloads
+				omitted := opts
+				omitted.Root = ""
+				err := machine.e.run(context.Background(), omitted)
+				if err == nil || !strings.Contains(err.Error(), "--root") {
+					t.Fatalf("legacy pool was not reported: %v", err)
+				}
+				if both && !strings.Contains(err.Error(), "both") {
+					t.Fatalf("ambiguous roots were not reported: %v", err)
+				}
+				if !both && !strings.Contains(err.Error(), opts.Root) {
+					t.Fatalf("missing instruction to reuse the legacy root: %v", err)
+				}
+				if len(machine.calls) != calls || machine.downloads != downloads {
+					t.Fatal("default-root guard performed an external operation")
+				}
+				if !both {
+					if _, err := os.Stat(newRoot); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("default-root guard created the new root: %v", err)
+					}
+				}
+				if err := machine.e.run(context.Background(), opts); err != nil {
+					t.Fatalf("explicit legacy root could not be reused: %v", err)
+				}
+				if machine.count("./config.sh") != registrations || machine.downloads != downloads {
+					t.Fatal("explicit legacy root duplicated existing registrations")
+				}
+			})
+		}
+	}
+}

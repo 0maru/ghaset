@@ -222,7 +222,7 @@ func (e *engine) checkPoolPath(cfg configuration) error {
 
 func (e *engine) preflight() error {
 	if e.uid() == 0 {
-		return errors.New("run ghset as a non-root runner user; Linux service commands invoke sudo when needed")
+		return errors.New("run ghaset as a non-root runner user; Linux service commands invoke sudo when needed")
 	}
 	programs := []string{"gh"}
 	if e.platform == "linux" {

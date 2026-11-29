@@ -181,7 +181,7 @@ func TestExtractRunnerRejectsTruncatedGzipBeforePublication(t *testing.T) {
 	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
 		t.Fatalf("runner was published: %v", err)
 	}
-	staging, err := filepath.Glob(filepath.Join(directory, ".ghset-extract-*"))
+	staging, err := filepath.Glob(filepath.Join(directory, ".ghaset-extract-*"))
 	if err != nil || len(staging) != 0 {
 		t.Fatalf("temporary extraction directories remain: %v, %v", staging, err)
 	}

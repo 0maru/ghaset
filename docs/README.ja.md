@@ -1,4 +1,4 @@
-# ghset
+# ghaset
 
 [English](../README.md) | 日本語
 
@@ -6,10 +6,10 @@ GitHub Actions の self-hosted runner を、登録先と並列数の指定だけ
 
 ```bash
 # Register four runners for an organization
-ghset --org example-org --parallel 4
+ghaset --org example-org --parallel 4
 
 # Register two runners for a repository
-ghset --repo example-org/example-repo --parallel 2
+ghaset --repo example-org/example-repo --parallel 2
 ```
 
 1 runner は同時に1ジョブを処理します。`--parallel 4` は、同じマシン上に独立した設定・作業ディレクトリ・サービスを4組作ります。CPU・メモリ・ディスクなどのホスト資源は共有します。
@@ -19,21 +19,31 @@ ghset --repo example-org/example-repo --parallel 2
 Go 1.25 以上でインストールできます。
 
 ```bash
-go install github.com/0maru/ghset@latest
+go install github.com/0maru/ghaset@latest
 ```
 
-`ghset` が見つからない場合は、Go のインストール先（通常は `$(go env GOPATH)/bin`、`GOBIN` 指定時はそのディレクトリ）を `PATH` に追加してください。
+`ghaset` が見つからない場合は、Go のインストール先（通常は `$(go env GOPATH)/bin`、`GOBIN` 指定時はそのディレクトリ）を `PATH` に追加してください。
 
 ソースからビルドする場合：
 
 ```bash
-git clone https://github.com/0maru/ghset.git
-cd ghset
-go build -o ghset .
-./ghset --help
+git clone https://github.com/0maru/ghaset.git
+cd ghaset
+go build -o ghaset .
+./ghaset --help
 ```
 
 ビルド済みバイナリの実行に Go は不要です。ダウンロードとアーカイブ展開は Go の標準ライブラリで行うため、Python・curl・tar も不要です。
+
+### ghset からの更新
+
+上記の新しい module path でインストールし、コマンド名を `ghaset` に変更してください。旧名の `ghset` で作成した runner 群は、元のディレクトリに残ります。既存の runner 群を再利用する場合は、配置先を明示します。
+
+```bash
+ghaset --org example-org --parallel 4 --root "$HOME/ghset-runners"
+```
+
+新しい既定の配置先は `~/ghaset-runners` です。同じ登録先の状態が旧配置先 `~/ghset-runners` に見つかった場合は、重複作成を防ぐため `--root` の明示を要求します。新旧両方の配置先に状態がある場合も同様です。既存の runner ディレクトリやサービスファイルは移動しません。
 
 ## 対応環境
 
@@ -73,10 +83,10 @@ gh auth refresh --hostname github.com --scopes admin:org
 
 ```bash
 GH_TOKEN='op://Private/GitHub Runner/token' \
-  op run -- ghset --org example-org --parallel 4
+  op run -- ghaset --org example-org --parallel 4
 ```
 
-`GH_TOKEN` を渡した場合、`gh auth login` は不要です。ghset は登録用 PAT をファイルに保存せず、runner 設定・サービス用の子プロセスにも引き継ぎません。登録時には短期間だけ有効な登録トークンを取得し、コマンド引数に含めず環境変数で公式 runner に渡します。
+`GH_TOKEN` を渡した場合、`gh auth login` は不要です。ghaset は登録用 PAT をファイルに保存せず、runner 設定・サービス用の子プロセスにも引き継ぎません。登録時には短期間だけ有効な登録トークンを取得し、コマンド引数に含めず環境変数で公式 runner に渡します。
 
 公式 runner 自身の接続用認証情報はローカルに保存されます。ジョブは runner と同じユーザーで動くため、そのユーザーが読めるファイルや既存の `gh` 認証情報にもアクセスできます。専用ユーザー上で、信頼できるジョブを実行する構成を想定しています。
 
@@ -85,26 +95,26 @@ GH_TOKEN='op://Private/GitHub Runner/token' \
 まず変更なしで、登録先・runner 名・配置先を確認できます。`--dry-run` はファイル作成、API 通信、外部コマンド実行を行いません。
 
 ```bash
-ghset --org example-org --parallel 4 --dry-run
+ghaset --org example-org --parallel 4 --dry-run
 ```
 
 実行すると、公式 runner の取得・SHA-256 検証・登録・サービス起動を行い、GitHub 上の `online` を確認します。
 
 ```bash
-ghset --org example-org --parallel 4
+ghaset --org example-org --parallel 4
 ```
 
 ラベルや既存の runner group も指定できます。
 
 ```bash
-ghset \
+ghaset \
   --org example-org \
   --parallel 4 \
   --labels frontend,build \
   --runner-group Builds
 ```
 
-Organization の runner group に設定されている repository のアクセス制限は、そのまま適用されます。ghset は group の新規作成やアクセス設定の変更を行いません。
+Organization の runner group に設定されている repository のアクセス制限は、そのまま適用されます。ghaset は group の新規作成やアクセス設定の変更を行いません。
 
 ### Workflow から使う
 
@@ -113,7 +123,7 @@ Organization の runner group に設定されている repository のアクセ�
 ```yaml
 jobs:
   build:
-    # Replace this label with the one printed by ghset
+    # Replace this label with the one printed by ghaset
     runs-on: [self-hosted, gha-xxxxxxxxxx]
     steps:
       - run: echo "Runner is ready"
@@ -127,7 +137,7 @@ jobs:
 
 ```bash
 # Increase capacity from four runners to six
-ghset --org example-org --parallel 6
+ghaset --org example-org --parallel 6
 ```
 
 再実行時に省略したラベル・group・名前 prefix は保存済みの設定を引き継ぎます。登録成功後にサービス起動で失敗した場合も、原因を解消して同じコマンドを再実行できます。
@@ -144,11 +154,11 @@ runner 数の削減、既存のラベル・group・prefix の変更、同名 run
 | `--labels LABELS` | 追加ラベルをカンマ区切りで指定 |
 | `--runner-group NAME` | 既存の Organization runner group |
 | `--name-prefix PREFIX` | runner 名の prefix。初回の既定はホスト名 |
-| `--root PATH` | 配置先。既定は `~/ghset-runners` |
+| `--root PATH` | 配置先。既定は `~/ghaset-runners` |
 | `--runner-version VERSION` | 新規 runner の初期バージョン。省略時は公式の最新リリース |
 | `--install-deps` | Linux の公式 OS 依存関係インストーラーを `sudo` で1回実行。登録済みの構成にも適用 |
 | `--dry-run` | ローカルの計画表示のみ |
-| `--version` | ghset 自身のバージョンを表示 |
+| `--version` | ghaset 自身のバージョンを表示 |
 | `--help` | ヘルプを表示 |
 
 `--runner-version` は新規インスタンスのダウンロードに使うバージョンです。runner の自動更新は有効なままです。`--install-deps` は OS の依存パッケージを変更し、Node.js・pnpm などのジョブ用ツールは導入しません。

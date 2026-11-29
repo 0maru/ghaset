@@ -55,11 +55,11 @@ jobs:
       - name: Build and smoke test
         shell: bash
         run: |
-          go build -trimpath -o "$RUNNER_TEMP/ghset" .
-          "$RUNNER_TEMP/ghset" --version
-          "$RUNNER_TEMP/ghset" --help
-          "$RUNNER_TEMP/ghset" --org example-org --parallel 2 --root "$RUNNER_TEMP/ghset-dry-run" --dry-run
-          test ! -e "$RUNNER_TEMP/ghset-dry-run"
+          go build -trimpath -o "$RUNNER_TEMP/ghaset" .
+          "$RUNNER_TEMP/ghaset" --version
+          "$RUNNER_TEMP/ghaset" --help
+          "$RUNNER_TEMP/ghaset" --org example-org --parallel 2 --root "$RUNNER_TEMP/ghaset-dry-run" --dry-run
+          test ! -e "$RUNNER_TEMP/ghaset-dry-run"
       - name: Cross-build supported platforms
         if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
         shell: bash
@@ -68,5 +68,5 @@ jobs:
             target_os="${target%/*}"
             target_arch="${target#*/}"
             CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
-              go build -trimpath -o "$RUNNER_TEMP/ghset-$target_os-$target_arch" .
+              go build -trimpath -o "$RUNNER_TEMP/ghaset-$target_os-$target_arch" .
           done

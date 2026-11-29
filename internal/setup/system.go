@@ -267,7 +267,7 @@ func (e *engine) downloadRunner(ctx context.Context, cfg configuration) (string,
 	if err != nil {
 		return "", err
 	}
-	request.Header.Set("User-Agent", "ghset")
+	request.Header.Set("User-Agent", "ghaset")
 	response, err := e.client.Do(request)
 	if err != nil {
 		// URL errors can contain temporary signed download URLs; omit them.

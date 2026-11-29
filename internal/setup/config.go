@@ -112,7 +112,7 @@ func prepareOptions(opts Options, home string) (configuration, error) {
 	}
 	root := opts.Root
 	if root == "" {
-		root = filepath.Join(home, "ghset-runners")
+		root = filepath.Join(home, "ghaset-runners")
 	} else if root == "~" {
 		root = home
 	} else if strings.HasPrefix(root, "~/") {
@@ -130,7 +130,40 @@ func prepareOptions(opts Options, home string) (configuration, error) {
 	cfg.url = "https://github.com/" + cfg.target
 	cfg.endpoint = endpoint + cfg.target + "/actions/runners"
 	cfg.pool = filepath.Join(root, kind, filepath.FromSlash(cfg.target))
+	if opts.Root == "" {
+		if err := checkLegacyDefault(cfg, home, kind); err != nil {
+			return cfg, err
+		}
+	}
 	return cfg, nil
+}
+
+// A renamed default must not silently add a second pool beside an existing one.
+// Keep the old directory in place because installed services reference it.
+func checkLegacyDefault(cfg configuration, home, kind string) error {
+	legacyRoot, err := canonicalPath(filepath.Join(home, "ghset-runners"))
+	if err != nil {
+		return fmt.Errorf("inspect legacy runner root: %w", err)
+	}
+	legacyPool := filepath.Join(legacyRoot, kind, filepath.FromSlash(cfg.target))
+	if legacyPool == cfg.pool {
+		return nil
+	}
+	legacyExists, err := fileExists(filepath.Join(legacyPool, "setup.json"))
+	if err != nil {
+		return fmt.Errorf("inspect legacy runner state: %w", err)
+	}
+	if !legacyExists {
+		return nil
+	}
+	currentExists, err := fileExists(filepath.Join(cfg.pool, "setup.json"))
+	if err != nil {
+		return fmt.Errorf("inspect runner state: %w", err)
+	}
+	if currentExists {
+		return fmt.Errorf("runner state exists in both %s and %s; specify --root explicitly to choose a pool", legacyPool, cfg.pool)
+	}
+	return fmt.Errorf("existing runner state found at %s; rerun with --root %q to reuse it after the ghset-to-ghaset rename", legacyPool, legacyRoot)
 }
 
 // Resolve existing ancestors too, so two aliases for the same root share a lock.
@@ -258,7 +291,7 @@ func readJSON(path string, target any) error {
 }
 
 func writeJSON(path string, value any) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".ghset-*.tmp")
+	file, err := os.CreateTemp(filepath.Dir(path), ".ghaset-*.tmp")
 	if err != nil {
 		return err
 	}

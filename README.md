@@ -1,4 +1,4 @@
-# ghset
+# ghaset
 
 English | [日本語](docs/README.ja.md)
 
@@ -6,10 +6,10 @@ A Go CLI that sets up GitHub Actions self-hosted runners with a target organizat
 
 ```bash
 # Register four runners for an organization
-ghset --org example-org --parallel 4
+ghaset --org example-org --parallel 4
 
 # Register two runners for a repository
-ghset --repo example-org/example-repo --parallel 2
+ghaset --repo example-org/example-repo --parallel 2
 ```
 
 Each runner handles one job at a time. `--parallel 4` creates four independent runner configurations, working directories, and services on the same machine. They share the host's CPU, memory, disk, and other resources.
@@ -19,21 +19,31 @@ Each runner handles one job at a time. `--parallel 4` creates four independent r
 Install with Go 1.25 or later:
 
 ```bash
-go install github.com/0maru/ghset@latest
+go install github.com/0maru/ghaset@latest
 ```
 
-If your shell cannot find `ghset`, add the Go installation directory to `PATH`. This is usually `$(go env GOPATH)/bin`, or the directory specified by `GOBIN`.
+If your shell cannot find `ghaset`, add the Go installation directory to `PATH`. This is usually `$(go env GOPATH)/bin`, or the directory specified by `GOBIN`.
 
 To build from source:
 
 ```bash
-git clone https://github.com/0maru/ghset.git
-cd ghset
-go build -o ghset .
-./ghset --help
+git clone https://github.com/0maru/ghaset.git
+cd ghaset
+go build -o ghaset .
+./ghaset --help
 ```
 
 The compiled binary does not require Go at runtime. Downloads and archive extraction use the Go standard library, so Python, curl, and tar are also unnecessary.
+
+### Upgrading from ghset
+
+Install the new module path above and use the `ghaset` command. Existing runner pools created by `ghset` stay in their original directories. Reuse an existing pool by explicitly selecting its installation root:
+
+```bash
+ghaset --org example-org --parallel 4 --root "$HOME/ghset-runners"
+```
+
+The new default is `~/ghaset-runners`. When matching state exists under the old default `~/ghset-runners`, ghaset requires an explicit `--root` to prevent accidental duplicate pools. This also applies when both locations contain state. It does not move existing runner directories or service files.
 
 ## Supported environments
 
@@ -45,7 +55,7 @@ The compiled binary does not require Go at runtime. Downloads and archive extrac
 | CPU | x64 / ARM64 |
 | Runtime dependencies | GitHub CLI `gh`; `sudo` and `systemctl` on Linux, or `launchctl` on macOS |
 
-Run ghset as a dedicated, non-root runner user. On Linux, ghset invokes `sudo` for the required service operations. macOS services depend on the user's login session; they are not system services that start before login.
+Run ghaset as a dedicated, non-root runner user. On Linux, ghaset invokes `sudo` for the required service operations. macOS services depend on the user's login session; they are not system services that start before login.
 
 Install job tools such as Node.js, pnpm, Docker, and Xcode separately. Containers without systemd, Windows, and GitHub Enterprise Server are not supported.
 
@@ -73,47 +83,47 @@ Use `op run` to resolve a token into the command's environment. Replace `op://..
 
 ```bash
 GH_TOKEN='op://Private/GitHub Runner/token' \
-  op run -- ghset --org example-org --parallel 4
+  op run -- ghaset --org example-org --parallel 4
 ```
 
-When `GH_TOKEN` is supplied, `gh auth login` is unnecessary. ghset does not save the administrative PAT to disk or pass it to runner configuration and service subprocesses. It requests a short-lived registration token and passes that token to the official runner through the environment, keeping it out of command arguments.
+When `GH_TOKEN` is supplied, `gh auth login` is unnecessary. ghaset does not save the administrative PAT to disk or pass it to runner configuration and service subprocesses. It requests a short-lived registration token and passes that token to the official runner through the environment, keeping it out of command arguments.
 
-The official runner stores its own connection credentials locally. Jobs run as the runner user and can access that user's files and existing `gh` credentials. ghset is intended for trusted jobs running under a dedicated user account.
+The official runner stores its own connection credentials locally. Jobs run as the runner user and can access that user's files and existing `gh` credentials. ghaset is intended for trusted jobs running under a dedicated user account.
 
 ## Setup
 
 Preview the target, runner names, and installation paths first. `--dry-run` does not create files, call APIs, or execute external commands.
 
 ```bash
-ghset --org example-org --parallel 4 --dry-run
+ghaset --org example-org --parallel 4 --dry-run
 ```
 
 Run the command without `--dry-run` to download the official runner, verify its SHA-256 checksum, register each instance, install and start its service, and check that GitHub reports it as `online`.
 
 ```bash
-ghset --org example-org --parallel 4
+ghaset --org example-org --parallel 4
 ```
 
 You can also specify additional labels and an existing runner group:
 
 ```bash
-ghset \
+ghaset \
   --org example-org \
   --parallel 4 \
   --labels frontend,build \
   --runner-group Builds
 ```
 
-The organization runner group's existing repository access restrictions still apply. ghset does not create groups or change their access settings.
+The organization runner group's existing repository access restrictions still apply. ghaset does not create groups or change their access settings.
 
 ### Use the runners in a workflow
 
-After setup, ghset prints a `runs-on` value containing a label unique to this runner pool. Copy the printed value into your job:
+After setup, ghaset prints a `runs-on` value containing a label unique to this runner pool. Copy the printed value into your job:
 
 ```yaml
 jobs:
   build:
-    # Replace this label with the one printed by ghset
+    # Replace this label with the one printed by ghaset
     runs-on: [self-hosted, gha-xxxxxxxxxx]
     steps:
       - run: echo "Runner is ready"
@@ -123,16 +133,16 @@ The parallel count controls how many jobs this pool can accept at once. Workflow
 
 ### Rerun setup or add capacity
 
-Rerunning with the same target and `--root` reuses registered runners and adds only the missing instances. ghset does not restart services that are already active.
+Rerunning with the same target and `--root` reuses registered runners and adds only the missing instances. ghaset does not restart services that are already active.
 
 ```bash
 # Increase capacity from four runners to six
-ghset --org example-org --parallel 6
+ghaset --org example-org --parallel 6
 ```
 
 Omitted labels, runner group, and name prefix are inherited from the saved configuration. If registration succeeds but service startup fails, resolve the cause and rerun the same command to continue.
 
-Under the same root, ghset rejects capacity reductions, changes to the existing labels, group, or prefix, and replacement of runners with matching names. To reduce capacity, stop and uninstall the extra runner services, unregister them from GitHub, and then remove their runner directories. A failed official service installation that leaves a unit or plist without complete local metadata requires manual inspection and repair.
+Under the same root, ghaset rejects capacity reductions, changes to the existing labels, group, or prefix, and replacement of runners with matching names. To reduce capacity, stop and uninstall the extra runner services, unregister them from GitHub, and then remove their runner directories. A failed official service installation that leaves a unit or plist without complete local metadata requires manual inspection and repair.
 
 ## Options
 
@@ -144,16 +154,16 @@ Under the same root, ghset rejects capacity reductions, changes to the existing 
 | `--labels LABELS` | Additional labels, separated by commas |
 | `--runner-group NAME` | Existing organization runner group |
 | `--name-prefix PREFIX` | Runner name prefix; initially defaults to the hostname |
-| `--root PATH` | Installation root; defaults to `~/ghset-runners` |
+| `--root PATH` | Installation root; defaults to `~/ghaset-runners` |
 | `--runner-version VERSION` | Initial version for new runners; defaults to the latest official release |
 | `--install-deps` | Run the official Linux OS dependency installer once with `sudo`, including for an existing setup |
 | `--dry-run` | Display the local plan only |
-| `--version` | Display the ghset version |
+| `--version` | Display the ghaset version |
 | `--help` | Display help |
 
 `--runner-version` selects the download used for new instances. Runner automatic updates remain enabled. `--install-deps` changes OS dependency packages; it does not install job tools such as Node.js or pnpm.
 
-Use installation paths without spaces or special characters, as required by the official service templates. The installation root differs from the earlier Python script, and ghset does not automatically migrate that script's state.
+Use installation paths without spaces or special characters, as required by the official service templates. The installation root differs from the earlier Python script, and ghaset does not automatically migrate that script's state.
 
 ## Development and verification
 

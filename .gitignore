@@ -34,5 +34,6 @@ go.work.sum
 # .vscode/
 
 # Local builds
+/ghaset
 /ghset
 /dist/

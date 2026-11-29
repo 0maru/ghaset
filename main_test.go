@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0maru/ghset/internal/setup"
+	"github.com/0maru/ghaset/internal/setup"
 )
 
 func TestInformationalFlagsDoNotRunSetup(t *testing.T) {
@@ -31,7 +31,7 @@ func TestCLIForwardsSettingsAndExplicitEmptyLabels(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := runCLI(context.Background(), []string{
 		"--repo", "example-org/app", "--parallel", "4", "--labels=", "--dry-run",
-		"--root", "/srv/ghset", "--runner-version", "2.338.2", "--name-prefix", "builder",
+		"--root", "/srv/ghaset", "--runner-version", "2.338.2", "--name-prefix", "builder",
 	}, &out, &errOut, func(_ context.Context, opts setup.Options, _, _ io.Writer) error {
 		got = opts
 		return nil
@@ -39,7 +39,7 @@ func TestCLIForwardsSettingsAndExplicitEmptyLabels(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, &errOut)
 	}
-	if got.Repo != "example-org/app" || got.Parallel != 4 || !got.DryRun || !got.LabelsSet || got.Labels != "" || got.Root != "/srv/ghset" || got.RunnerVersion != "2.338.2" || got.NamePrefix != "builder" {
+	if got.Repo != "example-org/app" || got.Parallel != 4 || !got.DryRun || !got.LabelsSet || got.Labels != "" || got.Root != "/srv/ghaset" || got.RunnerVersion != "2.338.2" || got.NamePrefix != "builder" {
 		t.Fatalf("unexpected options: %+v", got)
 	}
 }

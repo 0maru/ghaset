@@ -22,7 +22,7 @@ func extractRunner(archivePath, destination string, marker instanceMarker) error
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	staging, err := os.MkdirTemp(filepath.Dir(destination), ".ghset-extract-")
+	staging, err := os.MkdirTemp(filepath.Dir(destination), ".ghaset-extract-")
 	if err != nil {
 		return err
 	}
