@@ -104,7 +104,7 @@ ghaset --org example-org --parallel 4 --dry-run
 ghaset --org example-org --parallel 4
 ```
 
-ラベルや既存の runner group も指定できます。
+初回セットアップ時に `--labels` で runner のタグ（GitHub Actions のカスタムラベル）をカンマ区切りで指定できます。次の例では、4台すべてに `frontend` と `build` が付きます。`--runner-group` は任意です。
 
 ```bash
 ghaset \
@@ -117,6 +117,8 @@ ghaset \
 Organization の runner group に設定されている repository のアクセス制限は、そのまま適用されます。ghaset は group の新規作成やアクセス設定の変更を行いません。
 
 ### Workflow から使う
+
+上の例では、ジョブに `runs-on: [self-hosted, frontend, build]` を指定すると、これらのラベルをすべて持つ runner が実行対象になります。
 
 セットアップ完了時に、この runner 群に固有のラベルを含む `runs-on` が表示されます。表示された値をジョブに設定してください。
 

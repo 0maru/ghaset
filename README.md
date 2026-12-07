@@ -104,7 +104,7 @@ Run the command without `--dry-run` to download the official runner, verify its 
 ghaset --org example-org --parallel 4
 ```
 
-You can also specify additional labels and an existing runner group:
+Use `--labels` during initial setup to assign comma-separated custom labels to every runner in the pool. This example assigns both `frontend` and `build` to all four runners. The `--runner-group` option is optional.
 
 ```bash
 ghaset \
@@ -117,6 +117,8 @@ ghaset \
 The organization runner group's existing repository access restrictions still apply. ghaset does not create groups or change their access settings.
 
 ### Use the runners in a workflow
+
+With the labels above, a job can use `runs-on: [self-hosted, frontend, build]` to select any runner with all three labels.
 
 After setup, ghaset prints a `runs-on` value containing a label unique to this runner pool. Copy the printed value into your job:
 

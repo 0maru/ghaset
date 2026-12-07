@@ -135,7 +135,12 @@ func (m *fakeMachine) command(_ context.Context, spec commandSpec) (commandResul
 		name, target := optionValue(spec.args, "--name"), optionValue(spec.args, "--url")
 		id := int64(len(m.runners) + 1)
 		m.runners[id] = remoteRunner{ID: id, Name: name, Status: "offline"}
-		if err := writeJSON(filepath.Join(spec.dir, ".runner"), runnerConfig{ID: id, Name: name, URL: target}); err != nil {
+		data, err := json.Marshal(runnerConfig{ID: id, Name: name, URL: target})
+		if err != nil {
+			return commandResult{}, err
+		}
+		// Runner-generated .runner files can start with a UTF-8 BOM.
+		if err := os.WriteFile(filepath.Join(spec.dir, ".runner"), append([]byte("\xef\xbb\xbf"), data...), 0o600); err != nil {
 			return commandResult{}, err
 		}
 		for _, filename := range []string{".credentials", "svc.sh"} {
