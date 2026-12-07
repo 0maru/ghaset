@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -284,6 +285,8 @@ func readJSON(path string, target any) error {
 	if err != nil {
 		return err
 	}
+	// The Actions runner can write its .runner JSON with a UTF-8 BOM.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if err := json.Unmarshal(data, target); err != nil {
 		return fmt.Errorf("invalid configuration in %s: %w", path, err)
 	}
