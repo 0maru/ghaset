@@ -58,6 +58,7 @@ jobs:
           go build -trimpath -o "$RUNNER_TEMP/ghaset" .
           "$RUNNER_TEMP/ghaset" --version
           "$RUNNER_TEMP/ghaset" --help
+          "$RUNNER_TEMP/ghaset" remove --help
           "$RUNNER_TEMP/ghaset" --org example-org --parallel 2 --root "$RUNNER_TEMP/ghaset-dry-run" --dry-run
           test ! -e "$RUNNER_TEMP/ghaset-dry-run"
       - name: Cross-build supported platforms

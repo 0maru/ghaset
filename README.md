@@ -10,6 +10,9 @@ ghaset --org example-org --parallel 4
 
 # Register two runners for a repository
 ghaset --repo example-org/example-repo --parallel 2
+
+# Remove the organization's runners from this machine
+ghaset remove --org example-org
 ```
 
 Each runner handles one job at a time. `--parallel 4` creates four independent runner configurations, working directories, and services on the same machine. They share the host's CPU, memory, disk, and other resources.
@@ -104,6 +107,8 @@ Run the command without `--dry-run` to download the official runner, verify its 
 ghaset --org example-org --parallel 4
 ```
 
+Before changing anything, ghaset prints the plan, marking each runner as `register` (new) or `reuse` (already set up), and asks `Apply this plan? [y/N]`. Any answer other than `y` or `yes` cancels without creating files or registrations. Pass `--yes` to skip the prompt, for example in scripts where no one can answer it.
+
 Use `--labels` during initial setup to assign comma-separated custom labels to every runner in the pool. This example assigns both `frontend` and `build` to all four runners. The `--runner-group` option is optional.
 
 ```bash
@@ -142,9 +147,32 @@ Rerunning with the same target and `--root` reuses registered runners and adds o
 ghaset --org example-org --parallel 6
 ```
 
+The plan shows the four existing runners as `reuse` and the two new ones as `register`.
+
 Omitted labels, runner group, and name prefix are inherited from the saved configuration. If registration succeeds but service startup fails, resolve the cause and rerun the same command to continue.
 
-Under the same root, ghaset rejects capacity reductions, changes to the existing labels, group, or prefix, and replacement of runners with matching names. To reduce capacity, stop and uninstall the extra runner services, unregister them from GitHub, and then remove their runner directories. A failed official service installation that leaves a unit or plist without complete local metadata requires manual inspection and repair.
+Under the same root, setup rejects a smaller `--parallel`, changes to the existing labels, group, or prefix, and replacement of runners with matching names. To reduce capacity, use `ghaset remove --keep N` as described below. A failed official service installation that leaves a unit or plist without complete local metadata requires manual inspection and repair.
+
+### Remove runners
+
+`ghaset remove` reverses setup on the same machine. For each runner, it uninstalls the service, unregisters the runner from GitHub, and deletes the runner directory.
+
+```bash
+# Preview which runners would be removed
+ghaset remove --org example-org --dry-run
+
+# Remove the whole pool
+ghaset remove --org example-org
+
+# Reduce capacity from six runners to four
+ghaset remove --org example-org --keep 4
+```
+
+`--keep N` leaves the N lowest-numbered runners and removes the rest. The pool's `runs-on` label stays the same, and a later setup run with a larger `--parallel` adds runners again. Without `--keep`, ghaset removes every runner and also deletes the pool's download cache and saved configuration. Use the same target and `--root` as during setup; the required token permissions are also the same.
+
+ghaset lists the runners to remove and asks `Remove these runners? [y/N]`; `--yes` skips the prompt. If one of them is running a job, ghaset stops before changing anything, because stopping the service would kill the job. Wait for the job to finish or cancel it, then rerun. If a later step fails, resolve the cause and rerun the same command to continue.
+
+ghaset removes only runner directories that it created and GitHub registrations whose IDs match those directories. On macOS, run the command in the login session that runs the services. When files created by jobs cannot be deleted without `sudo`, ghaset reports the directory; delete it manually and rerun.
 
 ## Options
 
@@ -160,7 +188,20 @@ Under the same root, ghaset rejects capacity reductions, changes to the existing
 | `--runner-version VERSION` | Initial version for new runners; defaults to the latest official release |
 | `--install-deps` | Run the official Linux OS dependency installer once with `sudo`, including for an existing setup |
 | `--dry-run` | Display the local plan only |
+| `--yes` | Apply the plan without asking for confirmation |
 | `--version` | Display the ghaset version |
+| `--help` | Display help |
+
+`ghaset remove` accepts these options:
+
+| Option | Description |
+| --- | --- |
+| `--org ORG` | Organization login; mutually exclusive with `--repo` |
+| `--repo OWNER/REPO` | Repository; mutually exclusive with `--org` |
+| `--keep N` | Number of lowest-numbered runners to keep; defaults to `0`, which removes the pool |
+| `--root PATH` | Installation root used during setup; defaults to `~/ghaset-runners` |
+| `--dry-run` | Display the runners that would be removed, without changes |
+| `--yes` | Remove without asking for confirmation |
 | `--help` | Display help |
 
 `--runner-version` selects the download used for new instances. Runner automatic updates remain enabled. `--install-deps` changes OS dependency packages; it does not install job tools such as Node.js or pnpm.
