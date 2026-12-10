@@ -31,6 +31,7 @@ type Options struct {
 	RunnerVersion string
 	InstallDeps   bool
 	DryRun        bool
+	Yes           bool
 }
 
 type configuration struct {
@@ -79,13 +80,24 @@ var (
 	slotPattern    = regexp.MustCompile(`^runner-([0-9]+)$`)
 )
 
+var errTargetChoice = errors.New("specify exactly one of --org ORG or --repo OWNER/REPO")
+
 func prepareOptions(opts Options, home string) (configuration, error) {
-	cfg := configuration{Options: opts}
 	if (opts.Org == "") == (opts.Repo == "") {
-		return cfg, errors.New("specify exactly one of --org ORG or --repo OWNER/REPO")
+		return configuration{Options: opts}, errTargetChoice
 	}
 	if opts.Parallel < 1 || opts.Parallel > 999 {
-		return cfg, errors.New("--parallel must be between 1 and 999")
+		return configuration{Options: opts}, errors.New("--parallel must be between 1 and 999")
+	}
+	return prepareTarget(opts, home)
+}
+
+// prepareTarget resolves the target and pool location without requiring a
+// capacity, so removal can locate a pool by --org/--repo and --root alone.
+func prepareTarget(opts Options, home string) (configuration, error) {
+	cfg := configuration{Options: opts}
+	if (opts.Org == "") == (opts.Repo == "") {
+		return cfg, errTargetChoice
 	}
 	kind, endpoint, target := "org", "orgs/", opts.Org
 	if opts.Org != "" {
@@ -240,10 +252,9 @@ func (e *engine) settings(cfg configuration) (poolSettings, error) {
 	if group == "" {
 		group = existing.Group
 	}
-	digest := sha256.Sum256([]byte(cfg.pool + "|" + prefix))
 	settings := poolSettings{
 		Schema: 1, Target: cfg.url, Prefix: prefix, Labels: labels,
-		Group: group, PoolID: hex.EncodeToString(digest[:])[:10],
+		Group: group, PoolID: poolID(cfg.pool, prefix),
 		Platform: e.platform, Arch: e.arch,
 	}
 	if hasExisting && !reflect.DeepEqual(existing, settings) {
@@ -260,21 +271,30 @@ func (e *engine) settings(cfg configuration) (poolSettings, error) {
 		}
 		number, err := strconv.Atoi(match[1])
 		if err != nil || number > cfg.Parallel {
-			return settings, fmt.Errorf("reducing capacity is not automatic: %s already exists; stop and unregister extra runners explicitly", filepath.Join(cfg.pool, entry.Name()))
+			return settings, fmt.Errorf("reducing capacity is not automatic: %s already exists; run ghaset remove with --keep %d first", filepath.Join(cfg.pool, entry.Name()), cfg.Parallel)
 		}
 	}
 	return settings, nil
 }
 
+func poolID(pool, prefix string) string {
+	digest := sha256.Sum256([]byte(pool + "|" + prefix))
+	return hex.EncodeToString(digest[:])[:10]
+}
+
 func instances(cfg configuration, settings poolSettings) []instance {
 	result := make([]instance, 0, cfg.Parallel)
 	for index := 1; index <= cfg.Parallel; index++ {
-		result = append(result, instance{
-			name: fmt.Sprintf("%s-%s-%02d", settings.Prefix, settings.PoolID, index),
-			dir:  filepath.Join(cfg.pool, fmt.Sprintf("runner-%02d", index)),
-		})
+		result = append(result, slotInstance(cfg, settings, index))
 	}
 	return result
+}
+
+func slotInstance(cfg configuration, settings poolSettings, index int) instance {
+	return instance{
+		name: fmt.Sprintf("%s-%s-%02d", settings.Prefix, settings.PoolID, index),
+		dir:  filepath.Join(cfg.pool, fmt.Sprintf("runner-%02d", index)),
+	}
 }
 
 func readJSON(path string, target any) error {

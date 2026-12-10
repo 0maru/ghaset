@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 )
 
 type engine struct {
+	stdin        io.Reader
 	stdout       io.Writer
 	stderr       io.Writer
 	home         string
@@ -39,6 +41,14 @@ type engine struct {
 // Run creates or resumes a runner pool. Completed registrations are deliberately
 // retained after an error, so rerunning the same command can continue safely.
 func Run(ctx context.Context, opts Options, stdout, stderr io.Writer) error {
+	e, err := newEngine(stdout, stderr)
+	if err != nil {
+		return err
+	}
+	return e.run(ctx, opts)
+}
+
+func newEngine(stdout, stderr io.Writer) (*engine, error) {
 	if stdout == nil {
 		stdout = io.Discard
 	}
@@ -47,14 +57,14 @@ func Run(ctx context.Context, opts Options, stdout, stderr io.Writer) error {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("find user home: %w", err)
+		return nil, fmt.Errorf("find user home: %w", err)
 	}
 	hostname, err := os.Hostname()
 	if err != nil {
-		return fmt.Errorf("find hostname: %w", err)
+		return nil, fmt.Errorf("find hostname: %w", err)
 	}
 	e := &engine{
-		stdout: stdout, stderr: stderr, home: home, hostname: hostname,
+		stdin: os.Stdin, stdout: stdout, stderr: stderr, home: home, hostname: hostname,
 		platform: runtime.GOOS, arch: runtime.GOARCH,
 		systemdState: "/run/systemd/system", systemdUnits: "/etc/systemd/system",
 		uid: os.Geteuid, lookupPath: exec.LookPath,
@@ -77,12 +87,19 @@ func Run(ctx context.Context, opts Options, stdout, stderr io.Writer) error {
 		},
 	}
 	e.command = e.execute
-	return e.run(ctx, opts)
+	return e, nil
+}
+
+func (e *engine) checkPlatform() error {
+	if (e.platform != "linux" && e.platform != "darwin") || (e.arch != "amd64" && e.arch != "arm64") {
+		return errors.New("supported platforms: Linux with systemd or macOS, x64 or ARM64")
+	}
+	return nil
 }
 
 func (e *engine) run(ctx context.Context, opts Options) error {
-	if (e.platform != "linux" && e.platform != "darwin") || (e.arch != "amd64" && e.arch != "arm64") {
-		return errors.New("supported platforms: Linux with systemd or macOS, x64 or ARM64")
+	if err := e.checkPlatform(); err != nil {
+		return err
 	}
 	cfg, err := prepareOptions(opts, e.home)
 	if err != nil {
@@ -110,6 +127,11 @@ func (e *engine) run(ctx context.Context, opts Options) error {
 	if err := e.preflight(); err != nil {
 		return err
 	}
+	// Ask before the pool directory and lock exist, so declining leaves no files.
+	writePlan(e.stdout, cfg, settings, slots)
+	if err := e.confirm(ctx, "Apply this plan?", cfg.Yes); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(cfg.pool, 0o700); err != nil {
 		return err
 	}
@@ -119,6 +141,7 @@ func (e *engine) run(ctx context.Context, opts Options) error {
 	}
 	defer unlock()
 	// Another completed invocation may have created state before the lock.
+	confirmed, planned := settings, slots
 	settings, err = e.settings(cfg)
 	if err != nil {
 		return err
@@ -127,7 +150,9 @@ func (e *engine) run(ctx context.Context, opts Options) error {
 	if err := e.checkInstances(ctx, cfg, slots, true); err != nil {
 		return err
 	}
-	writePlan(e.stdout, cfg, settings, slots)
+	if !reflect.DeepEqual(settings, confirmed) || !reflect.DeepEqual(slots, planned) {
+		return errors.New("the pool changed after the plan was shown; rerun to review the current plan")
+	}
 	if e.platform == "linux" {
 		if err := e.runCommand(ctx, commandSpec{args: []string{"sudo", "-v"}}); err != nil {
 			return err
@@ -196,6 +221,45 @@ func (e *engine) run(ctx context.Context, opts Options) error {
 		fmt.Fprintln(e.stdout, "macOS services depend on this user's login session (LaunchAgents).")
 	}
 	return nil
+}
+
+// confirm asks before a plan is applied. Anything but an explicit yes,
+// including input that ends without an answer, declines.
+func (e *engine) confirm(ctx context.Context, question string, assumeYes bool) error {
+	if assumeYes {
+		return nil
+	}
+	fmt.Fprintf(e.stdout, "%s [y/N]: ", question)
+	answer := make(chan string, 1)
+	go func() {
+		// Read single bytes so input after the answer stays available to
+		// subprocesses, which share this standard input.
+		var line []byte
+		buffer := make([]byte, 1)
+		for e.stdin != nil {
+			count, err := e.stdin.Read(buffer)
+			if count == 1 && buffer[0] == '\n' {
+				break
+			}
+			line = append(line, buffer[:count]...)
+			if err != nil {
+				break
+			}
+		}
+		answer <- string(line)
+	}()
+	select {
+	case <-ctx.Done():
+		// A blocked terminal read cannot be canceled; the process exits instead.
+		fmt.Fprintln(e.stdout)
+		return ctx.Err()
+	case line := <-answer:
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes":
+			return nil
+		}
+		return errors.New("not confirmed, so nothing was changed; answer y, or pass --yes to skip this prompt")
+	}
 }
 
 func (e *engine) checkPoolPath(cfg configuration) error {
@@ -280,40 +344,54 @@ func (e *engine) checkInstances(ctx context.Context, cfg configuration, slots []
 }
 
 func checkLocalInstance(cfg configuration, slot *instance) error {
-	info, err := os.Lstat(slot.dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	exists, err := identifyInstance(cfg, slot)
+	if err != nil || !exists {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("runner directory must be a real directory: %s", slot.dir)
-	}
-	var marker instanceMarker
-	if err := readJSON(filepath.Join(slot.dir, "setup-instance.json"), &marker); err != nil {
-		return fmt.Errorf("directory is not owned by this setup: %s: %w", slot.dir, err)
-	}
-	if marker != (instanceMarker{Name: slot.name, URL: cfg.url}) {
-		return fmt.Errorf("directory identity differs: %s", slot.dir)
-	}
-	var saved runnerConfig
-	if err := readJSON(filepath.Join(slot.dir, ".runner"), &saved); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return regularFile(filepath.Join(slot.dir, "config.sh"))
-		}
-		return err
-	}
-	if saved.ID <= 0 || saved.Name != slot.name || strings.ToLower(strings.TrimRight(saved.URL, "/")) != cfg.url {
-		return fmt.Errorf("existing runner identity differs: %s", slot.dir)
+	if slot.id == 0 {
+		return regularFile(filepath.Join(slot.dir, "config.sh"))
 	}
 	for _, filename := range []string{".credentials", "svc.sh"} {
 		if err := regularFile(filepath.Join(slot.dir, filename)); err != nil {
 			return fmt.Errorf("runner registration is incomplete: %s; inspect it before retrying: %w", slot.dir, err)
 		}
 	}
-	slot.id = saved.ID
 	return nil
+}
+
+// identifyInstance confirms that an existing directory was created for this
+// slot and loads its runner ID; the ID stays zero until registration completes.
+func identifyInstance(cfg configuration, slot *instance) (bool, error) {
+	slot.id = 0
+	info, err := os.Lstat(slot.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return true, fmt.Errorf("runner directory must be a real directory: %s", slot.dir)
+	}
+	var marker instanceMarker
+	if err := readJSON(filepath.Join(slot.dir, "setup-instance.json"), &marker); err != nil {
+		return true, fmt.Errorf("directory is not owned by this setup: %s: %w", slot.dir, err)
+	}
+	if marker != (instanceMarker{Name: slot.name, URL: cfg.url}) {
+		return true, fmt.Errorf("directory identity differs: %s", slot.dir)
+	}
+	var saved runnerConfig
+	if err := readJSON(filepath.Join(slot.dir, ".runner"), &saved); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return true, err
+	}
+	if saved.ID <= 0 || saved.Name != slot.name || strings.ToLower(strings.TrimRight(saved.URL, "/")) != cfg.url {
+		return true, fmt.Errorf("existing runner identity differs: %s", slot.dir)
+	}
+	slot.id = saved.ID
+	return true, nil
 }
 
 func (e *engine) register(ctx context.Context, cfg configuration, settings poolSettings, slot instance) error {

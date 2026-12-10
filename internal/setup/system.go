@@ -35,6 +35,7 @@ type remoteRunner struct {
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	Busy   bool   `json:"busy"`
 }
 
 func (e *engine) execute(ctx context.Context, spec commandSpec) (commandResult, error) {
@@ -133,6 +134,9 @@ func (e *engine) api(ctx context.Context, method, endpoint string, target any) e
 	}
 	if result.code != 0 {
 		return fmt.Errorf("GitHub API %s %s failed (%d): %s", method, endpoint, result.code, redactSecrets(strings.TrimSpace(result.stderr), env))
+	}
+	if target == nil {
+		return nil
 	}
 	if err := json.Unmarshal([]byte(result.stdout), target); err != nil {
 		return fmt.Errorf("GitHub API returned invalid JSON for %s", endpoint)

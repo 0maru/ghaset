@@ -34,7 +34,9 @@ type fakeMachine struct {
 	active        map[string]bool
 	downloads     int
 	failStartOnce bool
+	failDelete    bool
 	corrupt       bool
+	onUninstall   func()
 }
 
 func newFakeMachine(t *testing.T, platform string) *fakeMachine {
@@ -82,7 +84,7 @@ func newFakeMachine(t *testing.T, platform string) *fakeMachine {
 }
 
 func (m *fakeMachine) options(count int) Options {
-	return Options{Org: "example-org", Parallel: count, Root: filepath.Join(m.root, "runners"), NamePrefix: "fixture"}
+	return Options{Org: "example-org", Parallel: count, Root: filepath.Join(m.root, "runners"), NamePrefix: "fixture", Yes: true}
 }
 
 func (m *fakeMachine) command(_ context.Context, spec commandSpec) (commandResult, error) {
@@ -124,7 +126,15 @@ func (m *fakeMachine) command(_ context.Context, spec commandSpec) (commandResul
 			}
 			runner, ok := m.runners[id]
 			if !ok {
-				return commandResult{code: 1, stderr: "runner not found"}, nil
+				return commandResult{code: 1, stderr: "gh: Not Found (HTTP 404)"}, nil
+			}
+			if optionValue(spec.args, "--method") == "DELETE" {
+				if m.failDelete || runner.Busy {
+					return commandResult{code: 1, stderr: "gh: Bad request (HTTP 422)"}, nil
+				}
+				delete(m.runners, id)
+				// A successful deletion answers 204 without a body.
+				return commandResult{}, nil
 			}
 			payload = runner
 		}
@@ -189,6 +199,20 @@ func (m *fakeMachine) command(_ context.Context, spec commandSpec) (commandResul
 			runner := m.runners[saved.ID]
 			runner.Status = "online"
 			m.runners[saved.ID] = runner
+			return commandResult{}, nil
+		case "uninstall":
+			// Like the official scripts: only macOS fails without its plist.
+			if err := os.Remove(servicePath); err != nil && (m.e.platform == "darwin" || !errors.Is(err, os.ErrNotExist)) {
+				return commandResult{code: 1}, nil
+			}
+			delete(m.active, identifier)
+			delete(m.active, label)
+			if m.onUninstall != nil {
+				m.onUninstall()
+			}
+			if err := os.Remove(filepath.Join(spec.dir, ".service")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return commandResult{}, err
+			}
 			return commandResult{}, nil
 		}
 	}
@@ -493,5 +517,81 @@ func TestRenamedDefaultRequiresExplicitRootForLegacyPools(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSetupAppliesOnlyAfterConfirmation(t *testing.T) {
+	machine := newFakeMachine(t, "linux")
+	opts := machine.options(2)
+	opts.Yes = false
+	for _, answer := range []string{"", "\n", "n\n", "maybe\n"} {
+		var out bytes.Buffer
+		machine.e.stdin, machine.e.stdout = strings.NewReader(answer), &out
+		if err := machine.e.run(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "not confirmed") {
+			t.Fatalf("answer %q applied the plan: %v", answer, err)
+		}
+		if !strings.Contains(out.String(), "register: fixture-") || !strings.Contains(out.String(), "[y/N]") {
+			t.Fatalf("plan or prompt was not shown: %s", &out)
+		}
+	}
+	if _, err := os.Stat(opts.Root); !errors.Is(err, os.ErrNotExist) || len(machine.calls) != 0 {
+		t.Fatalf("declined plan changed something: %v, %d commands", err, len(machine.calls))
+	}
+
+	// Input after the answer belongs to subprocesses such as sudo.
+	input := strings.NewReader("Yes\nrest")
+	machine.e.stdin = input
+	if err := machine.e.run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if rest, _ := io.ReadAll(input); string(rest) != "rest" || machine.count("./config.sh") != 2 {
+		t.Fatalf("confirmed plan: unread input %q, %d registrations", rest, machine.count("./config.sh"))
+	}
+}
+
+func TestInterruptedConfirmationStops(t *testing.T) {
+	machine := newFakeMachine(t, "linux")
+	opts := machine.options(1)
+	opts.Yes = false
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	machine.e.stdin = reader
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := machine.e.run(ctx, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unanswered prompt did not stop on cancellation: %v", err)
+	}
+	if len(machine.calls) != 0 {
+		t.Fatal("interrupted prompt applied the plan")
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(buffer []byte) (int, error) {
+	return f(buffer)
+}
+
+func TestConfirmedPlanIsNotAppliedToAChangedPool(t *testing.T) {
+	machine := newFakeMachine(t, "linux")
+	opts := machine.options(2)
+	opts.Yes = false
+	answer := strings.NewReader("y\n")
+	concurrent := false
+	// Another invocation completes while this one waits at the prompt.
+	machine.e.stdin = readerFunc(func(buffer []byte) (int, error) {
+		if !concurrent {
+			concurrent = true
+			if err := machine.e.run(context.Background(), machine.options(1)); err != nil {
+				t.Error(err)
+			}
+		}
+		return answer.Read(buffer)
+	})
+	if err := machine.e.run(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "pool changed") {
+		t.Fatalf("stale plan was applied: %v", err)
+	}
+	if machine.count("./config.sh") != 1 {
+		t.Fatal("stale plan registered a runner")
 	}
 }
