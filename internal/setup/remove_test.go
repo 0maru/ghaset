@@ -131,6 +131,64 @@ func TestRemoveLeavesEverythingWhenARunnerIsBusy(t *testing.T) {
 	}
 }
 
+func (m *fakeMachine) startJob(id int64) string {
+	runner := m.runners[id]
+	runner.Busy = true
+	m.runners[id] = runner
+	return runner.Name
+}
+
+func TestRemoveNoticesAJobAcceptedDuringConfirmation(t *testing.T) {
+	machine := newFakeMachine(t, "linux")
+	if err := machine.e.run(context.Background(), machine.options(2)); err != nil {
+		t.Fatal(err)
+	}
+	removal := machine.removal(0)
+	removal.Yes = false
+	answer := strings.NewReader("y\n")
+	name := ""
+	// Both runners are idle when the plan is shown; one picks up a job before the answer.
+	machine.e.stdin = readerFunc(func(buffer []byte) (int, error) {
+		name = machine.startJob(1)
+		return answer.Read(buffer)
+	})
+	err := machine.e.remove(context.Background(), removal)
+	if err == nil || !strings.Contains(err.Error(), "running jobs: "+name) || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("job accepted during confirmation was not reported: %v", err)
+	}
+	if machine.count("uninstall") != 0 || len(machine.deletions()) != 0 || len(machine.runnerDirectories()) != 2 {
+		t.Fatal("removal started although a runner had accepted a job")
+	}
+}
+
+func TestRemoveNoticesAJobAcceptedWhileOtherRunnersAreRemoved(t *testing.T) {
+	machine := newFakeMachine(t, "linux")
+	if err := machine.e.run(context.Background(), machine.options(3)); err != nil {
+		t.Fatal(err)
+	}
+	// Runner 2 is the second to go; it picks up a job while runner 3 is uninstalled.
+	machine.onUninstall = func() { machine.startJob(2) }
+	err := machine.e.remove(context.Background(), machine.removal(0))
+	if err == nil || !strings.Contains(err.Error(), "running jobs: "+machine.runners[2].Name) || !strings.Contains(err.Error(), "1 of 3 runners were already removed") {
+		t.Fatalf("job accepted during removal was not reported: %v", err)
+	}
+	if got := machine.runnerDirectories(); machine.count("uninstall") != 1 || len(got) != 2 || len(machine.runners) != 2 || machine.serviceFiles() != 2 {
+		t.Fatalf("uninstalls=%d directories=%v runners=%d services=%d", machine.count("uninstall"), got, len(machine.runners), machine.serviceFiles())
+	}
+
+	// Once the job is over, the same command removes the rest.
+	finished := machine.runners[2]
+	finished.Busy = false
+	machine.runners[2] = finished
+	machine.onUninstall = nil
+	if err := machine.e.remove(context.Background(), machine.removal(0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(machine.runners) != 0 || len(machine.runnerDirectories()) != 0 {
+		t.Fatal("rerun did not remove the remaining runners")
+	}
+}
+
 func TestRemoveDryRunAndDeclinedConfirmationChangeNothing(t *testing.T) {
 	machine := newFakeMachine(t, "linux")
 	if err := machine.e.run(context.Background(), machine.options(2)); err != nil {

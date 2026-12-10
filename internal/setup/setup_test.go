@@ -36,6 +36,7 @@ type fakeMachine struct {
 	failStartOnce bool
 	failDelete    bool
 	corrupt       bool
+	onUninstall   func()
 }
 
 func newFakeMachine(t *testing.T, platform string) *fakeMachine {
@@ -206,6 +207,9 @@ func (m *fakeMachine) command(_ context.Context, spec commandSpec) (commandResul
 			}
 			delete(m.active, identifier)
 			delete(m.active, label)
+			if m.onUninstall != nil {
+				m.onUninstall()
+			}
 			if err := os.Remove(filepath.Join(spec.dir, ".service")); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return commandResult{}, err
 			}

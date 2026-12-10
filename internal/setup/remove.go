@@ -72,9 +72,8 @@ func (e *engine) remove(ctx context.Context, opts RemoveOptions) error {
 		return err
 	}
 	writeRemovalPlan(e.stdout, cfg, slots, kept)
-	registered, err := e.checkRemovable(ctx, cfg, slots)
-	if err != nil {
-		return err
+	if _, err := e.checkRemovable(ctx, cfg, slots, e.stderr); err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
 	}
 	if err := e.confirm(ctx, "Remove these runners?", opts.Yes); err != nil {
 		return err
@@ -84,15 +83,26 @@ func (e *engine) remove(ctx context.Context, opts RemoveOptions) error {
 			return err
 		}
 	}
+	// A runner can accept a job while the prompts above wait for an answer, so
+	// the first check no longer counts. Refuse the whole removal if one did.
+	if _, err := e.checkRemovable(ctx, cfg, slots, io.Discard); err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
+	}
 	for index, slot := range slots {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// Earlier removals take time as well, so look once more right before
+		// this runner's service stops. Only the moment in between stays open.
+		registered, err := e.checkRemovable(ctx, cfg, slots[index:index+1], io.Discard)
+		if err != nil {
+			return fmt.Errorf("%w; %d of %d runners were already removed", err, index, len(slots))
 		}
 		fmt.Fprintf(e.stdout, "Removing %s...\n", slot.name)
 		if err := e.uninstallService(ctx, slot.dir); err != nil {
 			return err
 		}
-		if registered[index] {
+		if registered[0] {
 			if err := e.api(ctx, "DELETE", fmt.Sprintf("%s/%d", cfg.endpoint, slot.id), nil); err != nil {
 				return fmt.Errorf("unregister %s (its service is already uninstalled; rerun to continue): %w", slot.name, err)
 			}
@@ -169,9 +179,9 @@ func (e *engine) removalPlan(cfg configuration, keep int) (poolSettings, []insta
 }
 
 // checkRemovable reports which runners GitHub still has under the ID saved in
-// their directory. It fails before anything changes when one is running a job:
-// stopping its service would kill the job, and GitHub refuses to delete it.
-func (e *engine) checkRemovable(ctx context.Context, cfg configuration, slots []instance) ([]bool, error) {
+// their directory. It fails when one is running a job: stopping its service
+// would kill the job, and GitHub refuses to delete it.
+func (e *engine) checkRemovable(ctx context.Context, cfg configuration, slots []instance, warnings io.Writer) ([]bool, error) {
 	registered := make([]bool, len(slots))
 	var busy []string
 	for index, slot := range slots {
@@ -193,12 +203,12 @@ func (e *engine) checkRemovable(ctx context.Context, cfg configuration, slots []
 					busy = append(busy, slot.name)
 				}
 			} else if strings.EqualFold(runner.Name, slot.name) {
-				fmt.Fprintf(e.stderr, "Warning: GitHub has a runner named %s (ID %d) that %s did not register; it stays registered.\n", runner.Name, runner.ID, slot.dir)
+				fmt.Fprintf(warnings, "Warning: GitHub has a runner named %s (ID %d) that %s did not register; it stays registered.\n", runner.Name, runner.ID, slot.dir)
 			}
 		}
 	}
 	if len(busy) != 0 {
-		return nil, fmt.Errorf("runners are running jobs: %s; wait for the jobs to finish or cancel them, then rerun (nothing was changed)", strings.Join(busy, ", "))
+		return nil, fmt.Errorf("runners are running jobs: %s; wait for the jobs to finish or cancel them, then rerun", strings.Join(busy, ", "))
 	}
 	return registered, nil
 }

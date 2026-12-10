@@ -170,7 +170,7 @@ ghaset remove --org example-org --keep 4
 
 `--keep N` leaves the N lowest-numbered runners and removes the rest. The pool's `runs-on` label stays the same, and a later setup run with a larger `--parallel` adds runners again. Without `--keep`, ghaset removes every runner and also deletes the pool's download cache and saved configuration. Use the same target and `--root` as during setup; the required token permissions are also the same.
 
-ghaset lists the runners to remove and asks `Remove these runners? [y/N]`; `--yes` skips the prompt. If one of them is running a job, ghaset stops before changing anything, because stopping the service would kill the job. Wait for the job to finish or cancel it, then rerun. If a later step fails, resolve the cause and rerun the same command to continue.
+ghaset lists the runners to remove and asks `Remove these runners? [y/N]`; `--yes` skips the prompt. If one of them is running a job, ghaset stops before changing anything, because stopping the service would kill the job. Wait for the job to finish or cancel it, then rerun. ghaset checks again after the confirmation and right before it stops each service. If a runner accepts a job while others are being removed, ghaset stops there and keeps that runner and the ones after it. If a step fails, resolve the cause and rerun the same command to continue.
 
 ghaset removes only runner directories that it created and GitHub registrations whose IDs match those directories. On macOS, run the command in the login session that runs the services. When files created by jobs cannot be deleted without `sudo`, ghaset reports the directory; delete it manually and rerun.
 
